@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {definitions,queqiaoExtension} from '../dist/index.js';
+test('Worker proxy injects workspaceId; context remains authoritative',async t=>{
+ const dir=mkdtempSync(join(tmpdir(),'plan-extension-'));process.env.QUEQIAO_PLAN_DB=join(dir,'plans.db');
+ t.after(()=>{queqiaoExtension.dispose();delete process.env.QUEQIAO_PLAN_DB;rmSync(dir,{recursive:true,force:true})});
+ const ctx={workspaceId:'test-workspace'};
+ const create=definitions.find(x=>x.name==='plan_create');
+ const payload={workspaceId:ctx.workspaceId,project:'test',path:'test',goal:'test',updated_agent:'test'};
+ assert.equal(create.inputSchema.safeParse(payload).success,true);
+ const result=await create.execute(payload,ctx);assert.equal(result.status,'SUCCEEDED');assert.equal(result.result.worktree,null);
+ const list=definitions.find(x=>x.name==='plan_list');
+ assert.equal((await list.execute({workspaceId:ctx.workspaceId},ctx)).result.total,1);
+ assert.equal((await list.execute({workspaceId:'different'},ctx)).error.code,'VALIDATION');
+ assert.equal((await list.execute({workspaceId:'different'},{workspaceId:'different'})).result.total,0);
+ const update=definitions.find(x=>x.name==='plan_update');
+ assert.equal(update.inputSchema.safeParse({workspaceId:ctx.workspaceId,plan_id:result.result.plan_id,expected_revision:1,updated_agent:'test',summary:'new'}).success,true);
+ assert.equal((await update.execute({workspaceId:ctx.workspaceId,plan_id:result.result.plan_id,expected_revision:1,updated_agent:'test',summary:'new'},ctx)).result.summary,'new');
+});
